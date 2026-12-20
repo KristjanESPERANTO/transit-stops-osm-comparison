@@ -73,6 +73,178 @@ document.addEventListener('DOMContentLoaded', function() {
             rowspansExpanded = true;
         }
 
+        function parseNumber(cellText) {
+            const normalized = cellText.trim().replace(',', '.');
+            if (!/^\-?\d+(\.\d+)?$/.test(normalized)) return null;
+            const value = parseFloat(normalized);
+            return Number.isNaN(value) ? null : value;
+        }
+
+        function setupRegionReportControls() {
+            if (!table.classList.contains('region-report-table')) return;
+
+            expandRowspans();
+
+            const headerTexts = Array.from(headers).map(header => header.textContent.trim());
+            const idx = {
+                status: headerTexts.indexOf('Abgleich-Status'),
+                mode: headerTexts.indexOf('Mode'),
+                distance: headerTexts.indexOf('Entfernung'),
+                rating: headerTexts.indexOf('Bewertung'),
+                suspicious: headerTexts.indexOf('Auffällig')
+            };
+
+            if (Object.values(idx).includes(-1)) return;
+
+            const controls = document.createElement('div');
+            controls.className = 'report-controls';
+
+            const summaryContainer = document.createElement('div');
+            summaryContainer.className = 'report-summary';
+
+            const filterBar = document.createElement('div');
+            filterBar.className = 'report-filters';
+
+            const textFilter = document.createElement('input');
+            textFilter.type = 'text';
+            textFilter.placeholder = 'Suche (Name, DHID, Linien, Richtung ...)';
+
+            const modeFilter = document.createElement('select');
+            const allModesOption = document.createElement('option');
+            allModesOption.value = '';
+            allModesOption.textContent = 'Alle Modi';
+            modeFilter.appendChild(allModesOption);
+
+            const minDistanceFilter = document.createElement('input');
+            minDistanceFilter.type = 'number';
+            minDistanceFilter.step = '0.1';
+            minDistanceFilter.min = '0';
+            minDistanceFilter.placeholder = 'Min Entfernung (m)';
+
+            const maxRatingFilter = document.createElement('input');
+            maxRatingFilter.type = 'number';
+            maxRatingFilter.step = '0.01';
+            maxRatingFilter.min = '0';
+            maxRatingFilter.max = '1';
+            maxRatingFilter.placeholder = 'Max Rating';
+
+            const suspiciousLabel = document.createElement('label');
+            suspiciousLabel.className = 'inline-label';
+            const suspiciousOnlyFilter = document.createElement('input');
+            suspiciousOnlyFilter.type = 'checkbox';
+            suspiciousLabel.appendChild(suspiciousOnlyFilter);
+            suspiciousLabel.appendChild(document.createTextNode(' nur Auffällige'));
+
+            const resetButton = document.createElement('button');
+            resetButton.type = 'button';
+            resetButton.textContent = 'Filter zurücksetzen';
+
+            const visibleCounter = document.createElement('span');
+            visibleCounter.className = 'visible-counter';
+
+            filterBar.append(textFilter, modeFilter, minDistanceFilter, maxRatingFilter,
+                suspiciousLabel, resetButton, visibleCounter);
+            controls.append(summaryContainer, filterBar);
+            table.parentNode.insertBefore(controls, table);
+
+            const rows = Array.from(tbody.querySelectorAll('tr'));
+            const modeValues = new Set();
+            const statusCounts = {};
+
+            rows.forEach(row => {
+                const mode = (row.cells[idx.mode] ? row.cells[idx.mode].textContent : '').trim();
+                const status = (row.cells[idx.status] ? row.cells[idx.status].textContent : '').trim();
+                if (mode) modeValues.add(mode);
+                if (status) statusCounts[status] = (statusCounts[status] || 0) + 1;
+            });
+
+            Array.from(modeValues).sort((a, b) => a.localeCompare(b, 'de')).forEach(mode => {
+                const option = document.createElement('option');
+                option.value = mode;
+                option.textContent = mode;
+                modeFilter.appendChild(option);
+            });
+
+            let selectedState = '';
+            const stateButtons = [];
+
+            function updateStateButtonStyles() {
+                stateButtons.forEach(button => {
+                    const active = button.dataset.state === selectedState;
+                    button.classList.toggle('active', active);
+                });
+            }
+
+            function addStateButton(label, stateValue, count) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'summary-chip';
+                button.dataset.state = stateValue;
+                button.textContent = label + ' (' + count + ')';
+                button.addEventListener('click', () => {
+                    selectedState = stateValue;
+                    updateStateButtonStyles();
+                    applyFilters();
+                });
+                stateButtons.push(button);
+                summaryContainer.appendChild(button);
+            }
+
+            addStateButton('Alle', '', rows.length);
+            Object.keys(statusCounts)
+                .sort((a, b) => statusCounts[b] - statusCounts[a])
+                .forEach(status => addStateButton(status, status, statusCounts[status]));
+            updateStateButtonStyles();
+
+            function applyFilters() {
+                const query = textFilter.value.trim().toLowerCase();
+                const selectedMode = modeFilter.value;
+                const minDistance = minDistanceFilter.value === '' ? null : parseFloat(minDistanceFilter.value);
+                const maxRating = maxRatingFilter.value === '' ? null : parseFloat(maxRatingFilter.value);
+
+                let visibleCount = 0;
+                rows.forEach(row => {
+                    const status = (row.cells[idx.status] ? row.cells[idx.status].textContent : '').trim();
+                    const mode = (row.cells[idx.mode] ? row.cells[idx.mode].textContent : '').trim();
+                    const distance = parseNumber(row.cells[idx.distance] ? row.cells[idx.distance].textContent : '');
+                    const rating = parseNumber(row.cells[idx.rating] ? row.cells[idx.rating].textContent : '');
+                    const suspicious = row.cells[idx.suspicious]
+                        && row.cells[idx.suspicious].querySelectorAll('.suspicious-badge').length > 0;
+
+                    const visible = (!selectedState || status === selectedState)
+                        && (!selectedMode || mode === selectedMode)
+                        && (minDistance === null || (distance !== null && distance >= minDistance))
+                        && (maxRating === null || (rating !== null && rating <= maxRating))
+                        && (!suspiciousOnlyFilter.checked || suspicious)
+                        && (!query || row.textContent.toLowerCase().includes(query));
+
+                    row.style.display = visible ? '' : 'none';
+                    if (visible) visibleCount += 1;
+                });
+
+                visibleCounter.textContent = 'Treffer: ' + visibleCount + ' / ' + rows.length;
+            }
+
+            [textFilter, modeFilter, minDistanceFilter, maxRatingFilter, suspiciousOnlyFilter].forEach(control => {
+                control.addEventListener(control.type === 'text' ? 'input' : 'change', applyFilters);
+            });
+
+            resetButton.addEventListener('click', () => {
+                selectedState = '';
+                textFilter.value = '';
+                modeFilter.value = '';
+                minDistanceFilter.value = '';
+                maxRatingFilter.value = '';
+                suspiciousOnlyFilter.checked = false;
+                updateStateButtonStyles();
+                applyFilters();
+            });
+
+            applyFilters();
+        }
+
+        setupRegionReportControls();
+
         headers.forEach((header, colIndex) => {
             header.classList.add('sortable');
             header.addEventListener('click', () => {
