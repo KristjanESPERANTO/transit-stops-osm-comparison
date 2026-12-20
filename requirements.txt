@@ -1,4 +1,4 @@
-sqlmesh~=0.228.1
+sqlmesh~=0.237.0
 scipy~=1.16.3
 html-reports==0.1.0
 duckdb>=1.0.0
