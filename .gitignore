@@ -3,6 +3,8 @@ logs/
 seeds/
 db*.db
 __pycache__/
+.venv/
+venv/
 
 .env*
 !.env_de

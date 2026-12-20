@@ -15,8 +15,12 @@ OSM_PBF_FILE=seeds/$(COUNTRY)/data.osm.pbf
 GTFS_FILE=seeds/$(COUNTRY)/gtfs.zip
 STOPS_FILE=seeds/$(COUNTRY)/zhv.zip
 SQLMESH_DOTENV_PATH=.env_$(COUNTRY)
+VENV=.venv
+PYTHON=$(VENV)/bin/python
+PIP=$(VENV)/bin/pip
+SQLMESH=$(VENV)/bin/sqlmesh
 
-.PHONY: download, plan-no-backfill, plan-restate, compare, generate-reports, preview-reports
+.PHONY: download, plan-no-backfill, plan-restate, compare, generate-reports, preview-reports, setup
 
 
 # Download German district data for reporting
@@ -38,25 +42,43 @@ download: seeds/de/VG250_KRS.shp
 		false ; \
 	fi
 
+setup:
+	@echo "Creating Python virtual environment..."
+	@if ! python3 -m venv $(VENV); then \
+		echo "Error: Could not create the Python virtual environment." >&2; \
+		echo "On Debian/Ubuntu, install it with: sudo apt install python3-venv" >&2; \
+		exit 1; \
+	fi
+	@echo "Installing Python dependencies..."
+	@$(PIP) install -q -r requirements.txt
+	@echo "✓ Setup complete"
+	@echo ""
+	@echo "Next steps:"
+	@echo "  1. Run 'make download' to fetch data"
+	@echo "  2. Run 'make compare' to create database and perform matching"
+
 db_$(COUNTRY).db:
-	SQLMESH_DOTENV_PATH=.env_$(COUNTRY) sqlmesh plan --auto-apply
+	@echo "Initializing DuckDB with spatial extension..."
+	@$(PYTHON) scripts/setup_duckdb.py db_$(COUNTRY).db
+	@echo "Running SQLMesh plan..."
+	SQLMESH_DOTENV_PATH=.env_$(COUNTRY) $(SQLMESH) plan --auto-apply
 
 plan-no-backfill:
-	SQLMESH_DOTENV_PATH=.env_$(COUNTRY) sqlmesh plan --auto-apply --skip-backfill --no-gaps
+	SQLMESH_DOTENV_PATH=.env_$(COUNTRY) $(SQLMESH) plan --auto-apply --skip-backfill --no-gaps
 
 plan-restate:
-	SQLMESH_DOTENV_PATH=.env_$(COUNTRY) sqlmesh plan --auto-apply -r 'raw.*' -r 'gtfs.*' -r '$(COUNTRY).*' -r 'matching.*' -r 'history.*'
+	SQLMESH_DOTENV_PATH=.env_$(COUNTRY) $(SQLMESH) plan --auto-apply -r 'raw.*' -r 'gtfs.*' -r '$(COUNTRY).*' -r 'matching.*' -r 'history.*'
 
 compare: db_$(COUNTRY).db
-	SQLMESH_DOTENV_PATH=.env_$(COUNTRY) sqlmesh run
+	SQLMESH_DOTENV_PATH=.env_$(COUNTRY) $(SQLMESH) run
 
 .last_run: download
 	# TODO sqlmesh run
-	sqlmesh plan --auto-apply -r 'raw.*' -r 'gtfs.*'
+	$(SQLMESH) plan --auto-apply -r 'raw.*' -r 'gtfs.*'
 	touch .last_run
 
 generate-reports:
-	python3 scripts/generate_reports.py
+	$(PYTHON) scripts/generate_reports.py
 
 # Preview reports on GitHub Pages (for showcasing new features)
 # Note: This is intended for contributors to demonstrate changes.
